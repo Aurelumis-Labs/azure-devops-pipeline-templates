@@ -37,9 +37,16 @@ Each feature branch gets an isolated pre-merge test environment in a deployment 
 | --- | --- | --- |
 | `jobs/build-dotnet.yml` | Restore, test, publish a .NET 8 app and publish the artifact | `projectPath`, `testProjects`, `artifactName` |
 | `jobs/build-python.yml` | Install, test and package a Python app (App Service or Function App) | `workingDirectory`, `pythonVersion` |
+| `jobs/build-angular.yml` | Install, test, build and package an Angular app as static files | `distPath` (required), `workingDirectory`, `nodeVersion`, `testArguments` |
 | `jobs/deploy-appservice-zip.yml` | Deploy the artifact (run-from-package) to a site or slot, then verify health | `environment`, `appName`, `useSlot`, `slotName`, `pool` |
 | `steps/verify-health.yml` | Retry a URL until it returns 200 or fail | `url`, `attempts`, `delaySeconds` |
 | `variables/*.yml` | Layered configuration | none |
+
+## Angular builds
+
+- Set `distPath` to the folder that holds `index.html`. Angular 17 and later usually write it to `dist/<project>/browser`. The job fails early if the file is not there.
+- `testArguments` defaults to `--watch=false`, which suits Vitest projects. Karma projects need `--watch=false --browsers=ChromeHeadless`.
+- The artifact is static files only. To deploy it with `jobs/deploy-appservice-zip.yml`, the App Service needs a startup command that serves static files, and `healthPath` must be a path the site answers, such as `/`. Server-side rendering is not covered.
 
 ## Self-hosted agents
 

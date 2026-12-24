@@ -17,7 +17,7 @@ A reference library of reusable Azure DevOps YAML templates: build once, promote
 
 ```text
 templates/
-  jobs/        build-dotnet, build-python, deploy-appservice-zip
+  jobs/        build-dotnet, build-python, build-angular, deploy-appservice-zip
   steps/       verify-health
   variables/   common, dev, prod
 pipelines/

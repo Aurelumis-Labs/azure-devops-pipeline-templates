@@ -1,0 +1,67 @@
+# Builds an Angular app once and publishes a versioned zip artifact.
+# The zip holds static files with index.html at its root, so the target needs
+# something to serve them (see docs/design.md).
+parameters:
+  - name: jobName
+    type: string
+    default: build
+  - name: workingDirectory
+    type: string
+    default: '.'
+  - name: distPath               # folder with index.html, relative to workingDirectory, such as dist/my-app/browser
+    type: string
+  - name: nodeVersion
+    type: string
+    default: '24.x'
+  - name: runTests
+    type: boolean
+    default: true
+  - name: testArguments          # Karma projects need: --watch=false --browsers=ChromeHeadless
+    type: string
+    default: --watch=false
+  - name: buildConfiguration
+    type: string
+    default: production
+  - name: artifactName
+    type: string
+    default: drop
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - task: UseNode@1
+        displayName: Install Node
+        inputs:
+          version: ${{ parameters.nodeVersion }}
+      - script: npm ci
+        displayName: Install dependencies
+        workingDirectory: ${{ parameters.workingDirectory }}
+      - ${{ if eq(parameters.runTests, true) }}:
+          - script: npm test -- ${{ parameters.testArguments }}
+            displayName: Test
+            workingDirectory: ${{ parameters.workingDirectory }}
+      - script: npm run build -- --configuration ${{ parameters.buildConfiguration }}
+        displayName: Build
+        workingDirectory: ${{ parameters.workingDirectory }}
+      - bash: |
+          if [ ! -f "$DIST_PATH/index.html" ]; then
+            echo "##vso[task.logissue type=error]No index.html in '$DIST_PATH'. Set distPath to the folder that holds it."
+            find . -name index.html -path '*dist*' -not -path '*/node_modules/*'
+            exit 1
+          fi
+        displayName: Check build output
+        workingDirectory: ${{ parameters.workingDirectory }}
+        env:
+          DIST_PATH: ${{ parameters.distPath }}
+      - task: ArchiveFiles@2
+        displayName: Package
+        inputs:
+          rootFolderOrFile: ${{ parameters.workingDirectory }}/${{ parameters.distPath }}
+          includeRootFolder: false
+          archiveType: zip
+          archiveFile: $(Build.ArtifactStagingDirectory)/publish/app-$(Build.BuildNumber).zip
+      - publish: $(Build.ArtifactStagingDirectory)/publish
+        artifact: ${{ parameters.artifactName }}
+        displayName: Publish artifact
