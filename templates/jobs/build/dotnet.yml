@@ -1,4 +1,4 @@
-# Builds a .NET 8 web app once and publishes a versioned zip artifact.
+# Builds a .NET web app once and publishes a versioned zip artifact.
 parameters:
   - name: jobName
     type: string
@@ -10,31 +10,39 @@ parameters:
     default: '**/*Tests.csproj'
   - name: sdkVersion
     type: string
-    default: '8.x'
+    default: '10.x'
   - name: artifactName
     type: string
     default: drop
+  - name: pool                   # agent pool, with demands if needed; must run Linux
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: preSteps               # run first, such as signing in to a private feed
+    type: stepList
+    default: []
+  - name: postSteps              # run after packaging and before publishing, such as a scan
+    type: stepList
+    default: []
 
 jobs:
   - job: ${{ parameters.jobName }}
-    pool:
-      vmImage: ubuntu-latest
+    pool: ${{ parameters.pool }}
     steps:
+      - ${{ parameters.preSteps }}
       - task: UseDotNet@2
         inputs:
           packageType: sdk
           version: ${{ parameters.sdkVersion }}
-      - task: DotNetCoreCLI@2
+      - bash: dotnet restore "$PROJECT"   # uses the repository's nuget.config
         displayName: Restore
-        inputs:
-          command: restore
-          projects: ${{ parameters.projectPath }}
+        env:
+          PROJECT: ${{ parameters.projectPath }}
       - task: DotNetCoreCLI@2
         displayName: Test
         inputs:
           command: test
           projects: ${{ parameters.testProjects }}
-          arguments: --no-restore
           testRunTitle: unit-tests
         continueOnError: false
       - task: DotNetCoreCLI@2
@@ -45,6 +53,7 @@ jobs:
           projects: ${{ parameters.projectPath }}
           arguments: -c Release -o $(Build.ArtifactStagingDirectory)/publish
           zipAfterPublish: true
+      - ${{ parameters.postSteps }}
       - publish: $(Build.ArtifactStagingDirectory)/publish
         artifact: ${{ parameters.artifactName }}
         displayName: Publish artifact

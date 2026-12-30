@@ -2,5 +2,6 @@
 variables:
   artifactName: drop
   pythonVersion: '3.11'
-  dotnetSdkVersion: '8.x'
+  dotnetSdkVersion: '10.x'
+  nodeVersion: '24.x'
   healthPath: /healthz

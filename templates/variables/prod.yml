@@ -1,3 +1,0 @@
-variables:
-  environmentName: prod
-  resourceGroup: rg-contoso-prod

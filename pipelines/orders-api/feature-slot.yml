@@ -5,7 +5,7 @@ trigger: none
 resources:
   pipelines:
     - pipeline: ci
-      source: contoso-api-ci
+      source: orders-api-ci
       trigger:
         branches:
           include:
@@ -13,7 +13,7 @@ resources:
 
 variables:
   - template: ../../templates/variables/common.yml
-  - template: ../../templates/variables/dev.yml
+  - template: variables/dev.yml
 
 stages:
   - stage: FeatureSlot
@@ -37,12 +37,13 @@ stages:
             env:
               SOURCE_BRANCH: $(resources.pipeline.ci.sourceBranch)
 
-      - template: ../../templates/jobs/deploy-appservice-zip.yml
+      - template: ../../templates/jobs/deploy/appservice-zip.yml
         parameters:
           jobName: deploy_slot
           dependsOn: [resolve]
-          environment: contoso-feature
-          azureSubscription: sc-contoso-dev
-          appName: app-contoso-api-dev
+          environment: orders-feature
+          azureSubscription: sc-orders-dev
+          resourceGroup: $(resourceGroup)
+          appName: app-orders-api-dev
           useSlot: true
           slotName: $[ dependencies.resolve.outputs['pick.slot'] ]

@@ -1,3 +1,0 @@
-variables:
-  environmentName: dev
-  resourceGroup: rg-contoso-dev
