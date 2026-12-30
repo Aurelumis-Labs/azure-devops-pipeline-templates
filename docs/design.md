@@ -6,7 +6,7 @@
 2. **Thin pipelines, shared templates.** An application pipeline only supplies parameters (project path, app name, environment). Build and deploy logic lives in `templates/`.
 3. **Configuration is layered.** `templates/variables/common.yml` holds shared values. Each app keeps its own per-environment files next to its pipelines, such as `pipelines/orders-api/variables/dev.yml`. Nothing under `templates/` names an app or a resource group.
 4. **Fail loudly.** Every deploy ends with a health check that fails the job if the target does not answer 200.
-5. **Approvals live on environments**, not in pipeline logic. Attach checks to the Azure DevOps environment (`orders-prod`).
+5. **Approvals live on environments**, not in pipeline logic. Attach checks to the Azure DevOps environments past Dev (`orders-qa`, `orders-uat`, `orders-prod`).
 
 ## Flow
 
@@ -14,7 +14,9 @@
 flowchart LR
   push[push to main or feature-sN] --> ci[CI: build, test, publish artifact]
   ci -->|main| dev[Deploy dev]
-  dev --> prod[Deploy prod: approval, self-hosted pool]
+  dev --> qa[Deploy QA: approval]
+  qa --> uat[Deploy UAT: approval]
+  uat --> prod[Deploy prod: approval, self-hosted pool]
   ci -->|feature-sN| slot[Deploy to slot sN]
 ```
 

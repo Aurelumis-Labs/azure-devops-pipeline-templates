@@ -29,13 +29,16 @@ flowchart TB
     art[(One artifact per CI run)]
     slotp[Feature slot pipeline<br/>Microsoft-hosted agent]
     reldev[Release: Dev stage<br/>Microsoft-hosted agent]
-    gate{{Prod environment<br/>approvals and checks}}
-    relprod[Release: Prod stage<br/>self-hosted agent]
+    relqa[Release: QA stage<br/>approval first]
+    reluat[Release: UAT stage<br/>approval first]
+    relprod[Release: Prod stage<br/>approval first, self-hosted agent]
   end
 
   subgraph azure[Azure]
     slots[Dev App Service<br/>slots s1 to s7]
     appdev[Dev App Service<br/>main site]
+    appqa[QA App Service]
+    appuat[UAT App Service]
     appprod[Prod App Service]
   end
 
@@ -43,10 +46,13 @@ flowchart TB
   ci -->|build and test once| art
   art -->|feature-s1 to s7| slotp
   art -->|main| reldev
-  reldev -->|Dev is healthy| gate
-  gate -->|approved| relprod
+  reldev -->|healthy| relqa
+  relqa -->|healthy| reluat
+  reluat -->|healthy| relprod
   slotp -->|deploy and verify| slots
   reldev -->|deploy and verify| appdev
+  relqa -->|same artifact| appqa
+  reluat -->|same artifact| appuat
   relprod -->|same artifact| appprod
 ```
 
@@ -77,29 +83,38 @@ flowchart TD
   artifact -->|CI run completes on main| d1
 
   subgraph REL[orders-api-release]
-    d1[Dev: deploy artifact] --> h1{Healthy?}
-    h1 -->|yes| gate{Prod approved?}
-    gate -->|approved| p1[Prod: deploy the same artifact]
-    p1 --> h2{Healthy?}
+    d1[Dev<br/>deploy and check health] -->|healthy| g1{QA approved?}
+    g1 -->|approved| q1[QA<br/>same artifact, check health]
+    q1 -->|healthy| g2{UAT approved?}
+    g2 -->|approved| u1[UAT<br/>same artifact, check health]
+    u1 -->|healthy| g3{Prod approved?}
+    g3 -->|approved| p1[Prod<br/>same artifact, check health]
   end
 
-  h1 -->|no| stop2([Stop: Prod never starts])
-  gate -->|rejected| stop3([Stop: not deployed])
-  gate -->|timed out| stop4([Stage skipped: retry it])
-  h2 -->|yes| done([Released])
-  h2 -->|no| rollback([Job fails: redeploy the last good run])
+  p1 -->|healthy| done([Released])
 ```
+
+The path is the same at every gate:
+
+| What happens | Result |
+| --- | --- |
+| The health check fails | The stage fails, and later stages do not start |
+| An approval is rejected | The stage does not run, and nothing is deployed to it |
+| An approval times out | The stage is skipped, and so are the stages after it. Retry the stage to ask again |
+| Prod fails its health check | The job fails. Redeploy the last good run, as described under rollback |
 
 | Stage | Starts when | Environment | Agent | Gate |
 | --- | --- | --- | --- | --- |
 | Build | Push to `main` or `feature-s*` | none | Microsoft-hosted | Tests must pass |
 | Dev | CI completes on `main` | `orders-dev` | Microsoft-hosted | None by default |
-| Prod | Dev succeeds | `orders-prod` | Self-hosted, demand `TargetEnvironment -equals PROD` | Approval you add to the environment |
+| QA | Dev succeeds | `orders-qa` | Microsoft-hosted | Approval you add |
+| UAT | QA succeeds | `orders-uat` | Microsoft-hosted | Approval you add |
+| Prod | UAT succeeds | `orders-prod` | Self-hosted, demand `TargetEnvironment -equals PROD` | Approval you add |
 
 ### What makes it work
 
 1. **Pipeline resource.** `release.yml` declares the CI pipeline as `resources: pipelines` with the alias `ci`. A completed CI run on `main` starts the release, and `download: ci` fetches the artifact of that exact run.
-2. **Stage order.** `dependsOn: Dev` means Prod starts only after Dev succeeds, including its health check.
+2. **Stage order.** Each stage names the one before it in `dependsOn`, so it starts only after that stage succeeds, including its health check.
 3. **Deployment jobs.** Each deploy template uses a `deployment` job tied to an environment. Azure DevOps evaluates the checks on that environment before the stage starts. A plain `job` would bypass them.
 4. **Variable layers.** The shared `common.yml` loads for the whole pipeline. Each stage adds the app's own file, such as `variables/dev.yml`.
 5. **Compile time and run time.** `${{ }}` is resolved when the run is created, so templates and conditions are fixed by then. `$( )` is resolved while the job runs. Keep service connection names literal or as template parameters.
@@ -150,11 +165,11 @@ Nothing under `templates/` names an app, an environment or a resource group. Tho
 
 Variables are layered on top. `common.yml` is shared, and the others belong to the app:
 
-| Pipeline | Whole pipeline | Dev stage | Prod stage |
-| --- | --- | --- | --- |
-| `ci.yml` | `common.yml` | | |
-| `release.yml` | `common.yml` | `dev.yml` | `prod.yml` |
-| `feature-slot.yml` | `common.yml`, `dev.yml` | | |
+| Pipeline | Whole pipeline | Each stage |
+| --- | --- | --- |
+| `ci.yml` | `common.yml` | |
+| `release.yml` | `common.yml` | `dev.yml`, `qa.yml`, `uat.yml` or `prod.yml` |
+| `feature-slot.yml` | `common.yml`, `dev.yml` | |
 
 | App | Build with | Deploy with |
 | --- | --- | --- |
@@ -171,7 +186,7 @@ Variables are layered on top. `common.yml` is shared, and the others belong to t
 │   ├── steps/                resolve-app-url.yml, verify-health.yml
 │   └── variables/            common.yml
 ├── pipelines/orders-api/     example app: ci.yml, release.yml, feature-slot.yml
-│   └── variables/            dev.yml, prod.yml
+│   └── variables/            dev.yml, qa.yml, uat.yml, prod.yml
 ├── src/, tests/              small .NET app, so the example builds as is
 └── docs/                     design.md, adr/
 ```
@@ -235,13 +250,13 @@ Create the slots first. Slots share the App Service plan's resources, and deploy
 
 ## Quick start
 
-**You need:** an Azure DevOps project, an Azure subscription with a Linux App Service for each environment, and permission to create service connections.
+**You need:** an Azure DevOps project, an Azure subscription with an App Service for each environment, and permission to create service connections.
 
 1. **Get the code.** Fork or import this repository. It includes a small .NET app, so CI can run before you add your own.
 2. **Rename.** Replace `orders-api`, `sc-orders-*`, `app-orders-api-*` and `rg-orders-*` in `pipelines/`. Leave `templates/` alone.
-3. **Add service connections.** Create `sc-orders-dev` and `sc-orders-prod`. Use workload identity federation, limited to that environment's resource group.
-4. **Create the environments** `orders-dev`, `orders-feature` and `orders-prod` under **Pipelines > Environments**.
-5. **Protect Prod.** On `orders-prod`, open **Approvals and checks** and add an approval:
+3. **Add service connections.** Create `sc-orders-dev`, `sc-orders-qa`, `sc-orders-uat` and `sc-orders-prod`. Use workload identity federation, limited to that environment's resource group.
+4. **Create the environments** `orders-dev`, `orders-feature`, `orders-qa`, `orders-uat` and `orders-prod` under **Pipelines > Environments**. Do this before the first release: Azure DevOps creates a missing environment by itself, with no approval on it.
+5. **Add the gates.** On `orders-qa`, `orders-uat` and `orders-prod`, open **Approvals and checks** and add an approval:
 
    | Setting | Suggested value |
    | --- | --- |
@@ -252,7 +267,9 @@ Create the slots first. Slots share the App Service plan's resources, and deploy
 6. **Prepare the Prod agent.** Add an agent to `pool-orders-selfhosted` with the capability `TargetEnvironment` set to `PROD`. For a hosted agent, delete the `pool:` block from the Prod stage.
 7. **Create three pipelines** from the files in `pipelines/orders-api/`. Name the first one `orders-api-ci`, because the other two refer to that name.
 8. **Add a health endpoint.** The app must answer 200 on `/healthz`, or pass a different `healthPath`.
-9. **Push to `main`.** CI runs, Dev deploys, and Prod waits for approval.
+9. **Push to `main`.** CI runs, Dev deploys, and QA waits for approval.
+
+Don't need four environments? See [Change the stages](#change-the-stages).
 
 ## Customize it
 
@@ -312,25 +329,27 @@ For Python use `PipAuthenticate@1`, and for Angular use `npmAuthenticate@0`. Sel
 
 The startup command shown is for FastAPI. App Service detects Flask and Django apps with standard file names, and FastAPI on Python 3.14 and later.
 
-### Add a QA stage
+### Change the stages
 
-1. Copy `pipelines/orders-api/variables/dev.yml` to `qa.yml` and change the values.
-2. Create the environment `orders-qa` with an approval.
-3. Add the stage between Dev and Prod, and change Prod to `dependsOn: QA`.
+**Rename.** Many teams say TST for QA, or STG for UAT. Change the `stage:` name, the `environment`, `azureSubscription` and `appName` values, and the variables file name. Then update `dependsOn` in the next stage.
+
+**Remove.** Delete the stage, and point the next stage's `dependsOn` at the one before it. For Dev and Prod only, delete QA and UAT, and set Prod to `dependsOn: Dev`.
+
+**Add.** Copy an existing stage and its variables file, then create the environment with an approval:
 
 ```yaml
-- stage: QA
-  dependsOn: Dev
+- stage: PreProd
+  dependsOn: UAT
   variables:
-    - template: variables/qa.yml
+    - template: variables/preprod.yml
   jobs:
     - template: ../../templates/jobs/deploy/appservice-zip.yml
       parameters:
-        jobName: deploy_qa
-        environment: orders-qa
-        azureSubscription: sc-orders-qa
+        jobName: deploy_preprod
+        environment: orders-preprod
+        azureSubscription: sc-orders-preprod
         resourceGroup: $(resourceGroup)
-        appName: app-orders-api-qa
+        appName: app-orders-api-preprod
 ```
 
 ## Template reference
@@ -421,7 +440,7 @@ It sets the variable `appUrl` for later steps in the job. The agent needs the Az
 | File | Holds |
 | --- | --- |
 | `templates/variables/common.yml` | Artifact name, health path and tool versions |
-| `pipelines/orders-api/variables/dev.yml`, `prod.yml` | The app's resource group per environment |
+| `pipelines/orders-api/variables/` | One file per environment, with the app's resource group |
 
 The example passes only `artifactName` from `common.yml`. To set tool versions there too, pass them on, for example `sdkVersion: $(dotnetSdkVersion)`.
 
@@ -439,8 +458,8 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
 | Release does not start after CI | The CI pipeline has a different name, or `release.yml` is not on the pipeline's default branch | Match `source:` to the CI pipeline's name and check the default branch |
-| Prod deployed without asking | No approval on the environment | Add it under **Approvals and checks** |
-| Prod stage is skipped | The approval timed out | Retry the stage |
+| A stage deployed without asking | No approval on its environment, often because Azure DevOps created it | Add it under **Approvals and checks** |
+| A stage is skipped | Its approval timed out, or the stage before it was skipped | Retry the first skipped stage |
 | "No agent found" or the job waits | No online agent has the capability | Set `TargetEnvironment` to `PROD` on an agent in the pool |
 | Health check fails after 12 tries | Slow start, wrong path, or a private app | Check the app log, then `healthPath`, `healthUrl` and the agent's network |
 | Python site shows the default page | App Service did not find the app | Set `startupCommand` |
@@ -456,7 +475,7 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 
 - Matrix builds that test several runtime versions and publish one artifact
 - FastAPI, Flask and Django templates with sample apps
-- Stage templates, QA and UAT examples, and a stable `v1.0.0`
+- Stage templates, optional security scans, container deployment and a stable `v1.0.0`
 
 ## Moving from the old layout
 

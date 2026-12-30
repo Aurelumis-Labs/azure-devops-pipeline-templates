@@ -12,7 +12,7 @@ First version meant to be pinned from other repositories.
 - `pool`, `preSteps` and `postSteps` on every build template
 - Health check that looks up the app's real address, with `healthUrl` to override it
 - `appType` for Windows App Service apps
-- Example app `orders-api` with CI, release and feature slot pipelines
+- Example app `orders-api` with CI, a Dev, QA, UAT and Prod release, and feature slots
 
 ### Changed
 - Job templates moved to `jobs/build/` and `jobs/deploy/`

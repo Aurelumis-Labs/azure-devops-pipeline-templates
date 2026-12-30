@@ -1,4 +1,5 @@
-# Promotes the artifact built by orders-api-ci: main -> dev -> prod.
+# Promotes one artifact from orders-api-ci: Dev -> QA -> UAT -> Prod.
+# Rename a stage (TST, STG) or remove one: see "Change the stages" in the README.
 trigger: none
 
 resources:
@@ -27,15 +28,41 @@ stages:
           resourceGroup: $(resourceGroup)
           appName: app-orders-api-dev
 
-  - stage: Prod
+  - stage: QA
     dependsOn: Dev
+    variables:
+      - template: variables/qa.yml
+    jobs:
+      - template: ../../templates/jobs/deploy/appservice-zip.yml
+        parameters:
+          jobName: deploy_qa
+          environment: orders-qa        # add an approval to this environment
+          azureSubscription: sc-orders-qa
+          resourceGroup: $(resourceGroup)
+          appName: app-orders-api-qa
+
+  - stage: UAT
+    dependsOn: QA
+    variables:
+      - template: variables/uat.yml
+    jobs:
+      - template: ../../templates/jobs/deploy/appservice-zip.yml
+        parameters:
+          jobName: deploy_uat
+          environment: orders-uat        # add an approval to this environment
+          azureSubscription: sc-orders-uat
+          resourceGroup: $(resourceGroup)
+          appName: app-orders-api-uat
+
+  - stage: Prod
+    dependsOn: UAT
     variables:
       - template: variables/prod.yml
     jobs:
       - template: ../../templates/jobs/deploy/appservice-zip.yml
         parameters:
           jobName: deploy_prod
-          environment: orders-prod       # configure an approval check on this environment
+          environment: orders-prod       # add an approval to this environment
           azureSubscription: sc-orders-prod
           resourceGroup: $(resourceGroup)
           appName: app-orders-api-prod
