@@ -13,7 +13,7 @@ resources:
 
 variables:
   - template: ../../templates/variables/common.yml
-  - template: ../../templates/variables/dev.yml
+  - template: variables/dev.yml
 
 stages:
   - stage: FeatureSlot
@@ -43,6 +43,7 @@ stages:
           dependsOn: [resolve]
           environment: orders-feature
           azureSubscription: sc-orders-dev
+          resourceGroup: $(resourceGroup)
           appName: app-orders-api-dev
           useSlot: true
           slotName: $[ dependencies.resolve.outputs['pick.slot'] ]

@@ -17,25 +17,27 @@ variables:
 stages:
   - stage: Dev
     variables:
-      - template: ../../templates/variables/dev.yml
+      - template: variables/dev.yml
     jobs:
       - template: ../../templates/jobs/deploy/appservice-zip.yml
         parameters:
           jobName: deploy_dev
           environment: orders-dev
           azureSubscription: sc-orders-dev      # service connection names are literals, not variables
+          resourceGroup: $(resourceGroup)
           appName: app-orders-api-dev
 
   - stage: Prod
     dependsOn: Dev
     variables:
-      - template: ../../templates/variables/prod.yml
+      - template: variables/prod.yml
     jobs:
       - template: ../../templates/jobs/deploy/appservice-zip.yml
         parameters:
           jobName: deploy_prod
           environment: orders-prod       # configure an approval check on this environment
           azureSubscription: sc-orders-prod
+          resourceGroup: $(resourceGroup)
           appName: app-orders-api-prod
           pool:
             name: pool-orders-selfhosted

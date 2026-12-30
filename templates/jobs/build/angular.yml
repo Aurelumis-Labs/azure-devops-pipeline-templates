@@ -25,12 +25,22 @@ parameters:
   - name: artifactName
     type: string
     default: drop
+  - name: pool                   # agent pool, with demands if needed; must run Linux
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: preSteps               # run first, such as signing in to a private feed
+    type: stepList
+    default: []
+  - name: postSteps              # run after packaging and before publishing, such as a scan
+    type: stepList
+    default: []
 
 jobs:
   - job: ${{ parameters.jobName }}
-    pool:
-      vmImage: ubuntu-latest
+    pool: ${{ parameters.pool }}
     steps:
+      - ${{ parameters.preSteps }}
       - task: UseNode@1
         displayName: Install Node
         inputs:
@@ -62,6 +72,7 @@ jobs:
           includeRootFolder: false
           archiveType: zip
           archiveFile: $(Build.ArtifactStagingDirectory)/publish/app-$(Build.BuildNumber).zip
+      - ${{ parameters.postSteps }}
       - publish: $(Build.ArtifactStagingDirectory)/publish
         artifact: ${{ parameters.artifactName }}
         displayName: Publish artifact

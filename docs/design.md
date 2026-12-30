@@ -4,7 +4,7 @@
 
 1. **Build once, deploy many.** CI produces one versioned artifact. Release pipelines consume it through a `resources: pipelines` reference and never rebuild it, so what was tested is what ships.
 2. **Thin pipelines, shared templates.** An application pipeline only supplies parameters (project path, app name, environment). Build and deploy logic lives in `templates/`.
-3. **Configuration is layered.** `variables/common.yml` holds shared values; `variables/<env>.yml` holds per-environment values. Pipelines include the layers they need.
+3. **Configuration is layered.** `templates/variables/common.yml` holds shared values. Each app keeps its own per-environment files next to its pipelines, such as `pipelines/orders-api/variables/dev.yml`. Nothing under `templates/` names an app or a resource group.
 4. **Fail loudly.** Every deploy ends with a health check that fails the job if the target does not answer 200.
 5. **Approvals live on environments**, not in pipeline logic. Attach checks to the Azure DevOps environment (`orders-prod`).
 
@@ -22,12 +22,14 @@ flowchart LR
 
 Each feature branch gets an isolated pre-merge test environment in a deployment slot.
 
-| Branch | Slot | URL |
-| --- | --- | --- |
-| `feature-s1` | `s1` | `https://<app>-s1.azurewebsites.net` |
-| `feature-s2` | `s2` | `https://<app>-s2.azurewebsites.net` |
-| ... | ... | ... |
-| `feature-s7` | `s7` | `https://<app>-s7.azurewebsites.net` |
+| Branch | Slot |
+| --- | --- |
+| `feature-s1` | `s1` |
+| `feature-s2` | `s2` |
+| ... | ... |
+| `feature-s7` | `s7` |
+
+The deploy job looks up the slot's address and prints it, because new App Service apps have a random string in their hostname.
 
 `feature-slot.yml` resolves the slot from the triggering branch name and fails if the branch does not match `feature-s1` to `feature-s7`. Slot count is a convention: create the slots you need and adjust the regular expression.
 
@@ -41,7 +43,8 @@ Each feature branch gets an isolated pre-merge test environment in a deployment 
 | `jobs/deploy/appservice-zip.yml` | Deploy a .NET or static artifact (run-from-package) to a site or slot, then verify health | `environment`, `appName`, `useSlot`, `slotName`, `pool` |
 | `jobs/deploy/appservice-python.yml` | Deploy a Python artifact to a site or slot with build automation, then verify health | `environment`, `resourceGroup`, `appName`, `startupCommand`, `useSlot`, `slotName` |
 | `steps/verify-health.yml` | Retry a URL until it returns 200 or fail | `url`, `attempts`, `delaySeconds` |
-| `variables/*.yml` | Layered configuration | none |
+| `steps/resolve-app-url.yml` | Look up the default hostname of an app or slot and set `appUrl` | `resourceGroup`, `appName`, `slotName` |
+| `variables/common.yml` | Shared values | none |
 
 ## Angular builds
 

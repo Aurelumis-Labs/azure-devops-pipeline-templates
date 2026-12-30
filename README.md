@@ -2,7 +2,7 @@
 
 Reusable Azure DevOps YAML templates for .NET, Python and Angular apps on Azure App Service. Build once, promote the same artifact through gated stages, give feature branches their own deployment slot, and verify every deployment.
 
-> **Status:** reference implementation with synthetic names (`orders-api`), written from scratch and not based on any employer's or client's pipelines. The YAML passes lint and static checks. It has not been run against a live Azure DevOps organization, so try it in a test project first.
+> **Status:** reference implementation with synthetic names (`orders-api`), written from scratch and not based on any employer's or client's pipelines. The YAML passes lint and static checks, and the build and deploy scripts are tested locally. It has not been run against a live Azure DevOps organization, so try it in a test project first.
 
 ## Contents
 
@@ -101,7 +101,7 @@ flowchart TD
 1. **Pipeline resource.** `release.yml` declares the CI pipeline as `resources: pipelines` with the alias `ci`. A completed CI run on `main` starts the release, and `download: ci` fetches the artifact of that exact run.
 2. **Stage order.** `dependsOn: Dev` means Prod starts only after Dev succeeds, including its health check.
 3. **Deployment jobs.** Each deploy template uses a `deployment` job tied to an environment. Azure DevOps evaluates the checks on that environment before the stage starts. A plain `job` would bypass them.
-4. **Variable layers.** `common.yml` loads for the whole pipeline. Each stage adds its own file, such as `dev.yml`.
+4. **Variable layers.** The shared `common.yml` loads for the whole pipeline. Each stage adds the app's own file, such as `variables/dev.yml`.
 5. **Compile time and run time.** `${{ }}` is resolved when the run is created, so templates and conditions are fixed by then. `$( )` is resolved while the job runs. Keep service connection names literal or as template parameters.
 
 ### Manual runs and rollback
@@ -131,19 +131,24 @@ flowchart LR
   end
 
   subgraph S[templates/steps]
+    url[resolve-app-url.yml]
     health[verify-health.yml]
   end
 
   ci --> dotnet
   rel --> zip
   slot --> zip
+  zip --> url
+  pyd --> url
   zip --> health
   pyd --> health
 ```
 
 The example app is .NET. The Python and Angular templates are ready to use but have no example pipeline yet.
 
-Variables are layered on top:
+Nothing under `templates/` names an app, an environment or a resource group. Those values live with the app, in `pipelines/orders-api/`, so many apps can share one copy of the templates.
+
+Variables are layered on top. `common.yml` is shared, and the others belong to the app:
 
 | Pipeline | Whole pipeline | Dev stage | Prod stage |
 | --- | --- | --- | --- |
@@ -160,12 +165,14 @@ Variables are layered on top:
 
 ```text
 .
-├── pipelines/orders-api/     ci.yml, release.yml, feature-slot.yml
-├── templates/
+├── templates/                reusable, no app names inside
 │   ├── jobs/build/           dotnet.yml, python.yml, angular.yml
 │   ├── jobs/deploy/          appservice-zip.yml, appservice-python.yml
-│   ├── steps/                verify-health.yml
-│   └── variables/            common.yml, dev.yml, prod.yml
+│   ├── steps/                resolve-app-url.yml, verify-health.yml
+│   └── variables/            common.yml
+├── pipelines/orders-api/     example app: ci.yml, release.yml, feature-slot.yml
+│   └── variables/            dev.yml, prod.yml
+├── src/, tests/              small .NET app, so the example builds as is
 └── docs/                     design.md, adr/
 ```
 
@@ -197,14 +204,17 @@ flowchart TD
   p2 --> p3
   p1 -->|yes| p3[Deploy the zip:<br/>App Service installs requirements.txt]
 
-  z1 --> hc[Request the health URL]
-  p3 --> hc
+  z1 --> look[Look up the app's address]
+  p3 --> look
+  look --> hc[Request the health URL]
   hc --> ok{HTTP 200?}
   ok -->|yes| pass([Job succeeds])
   ok -->|no| tries{Attempts left?}
   tries -->|yes, wait 10 s| hc
   tries -->|no, after 12| failed([Job fails and later stages do not run])
 ```
+
+The address is looked up because new App Service apps have a random string in their hostname. Pass `healthUrl` to check a custom domain instead.
 
 Python has its own template because App Service does not support run-from-package for Python apps. Its dependencies are installed separately in each environment, so pin every version in `requirements.txt`.
 
@@ -217,7 +227,7 @@ flowchart LR
   b([Push feature-s3]) --> ci[CI builds the branch]
   ci --> m{Name matches<br/>feature-s1 to s7?}
   m -->|yes| s[Deploy to slot s3]
-  s --> u([app-orders-api-dev-s3<br/>.azurewebsites.net])
+  s --> u([The slot's own URL,<br/>printed in the log])
   m -->|no| x([Fail with a clear message])
 ```
 
@@ -227,8 +237,8 @@ Create the slots first. Slots share the App Service plan's resources, and deploy
 
 **You need:** an Azure DevOps project, an Azure subscription with a Linux App Service for each environment, and permission to create service connections.
 
-1. **Get the code.** Fork or import this repository, and put your app in `src/`.
-2. **Rename.** Replace `orders-api`, `sc-orders-*`, `app-orders-api-*` and `rg-orders-*` in `pipelines/` and `templates/variables/`.
+1. **Get the code.** Fork or import this repository. It includes a small .NET app, so CI can run before you add your own.
+2. **Rename.** Replace `orders-api`, `sc-orders-*`, `app-orders-api-*` and `rg-orders-*` in `pipelines/`. Leave `templates/` alone.
 3. **Add service connections.** Create `sc-orders-dev` and `sc-orders-prod`. Use workload identity federation, limited to that environment's resource group.
 4. **Create the environments** `orders-dev`, `orders-feature` and `orders-prod` under **Pipelines > Environments**.
 5. **Protect Prod.** On `orders-prod`, open **Approvals and checks** and add an approval:
@@ -255,7 +265,7 @@ resources:
       type: github
       name: Aurelumis-Labs/azure-devops-pipeline-templates
       endpoint: github-connection      # your GitHub service connection
-      ref: refs/heads/main             # pin a tag or your own fork for production
+      ref: refs/tags/v0.1.0            # pin a release, so updates never surprise you
 
 stages:
   - stage: Build
@@ -265,6 +275,27 @@ stages:
           workingDirectory: src/api
           pythonVersion: '3.13'
 ```
+
+Pick a tag from the repository's releases and read the [changelog](CHANGELOG.md) before moving to a newer one. To follow your own changes, fork the repository and point `name` at the fork.
+
+### Use your own agents and private feeds
+
+```yaml
+- template: ../../templates/jobs/build/dotnet.yml
+  parameters:
+    projectPath: src/Orders.Api/Orders.Api.csproj
+    pool:
+      name: pool-build-linux
+      demands:
+        - Agent.OS -equals Linux
+    preSteps:
+      - task: NuGetAuthenticate@1
+    postSteps:
+      - script: ./scripts/scan.sh
+        displayName: Company scan
+```
+
+For Python use `PipAuthenticate@1`, and for Angular use `npmAuthenticate@0`. Self-hosted build agents need Bash and access to your package feeds. Karma tests also need Chrome.
 
 ### Deploy a Python app
 
@@ -283,7 +314,7 @@ The startup command shown is for FastAPI. App Service detects Flask and Django a
 
 ### Add a QA stage
 
-1. Copy `templates/variables/dev.yml` to `qa.yml` and change the values.
+1. Copy `pipelines/orders-api/variables/dev.yml` to `qa.yml` and change the values.
 2. Create the environment `orders-qa` with an approval.
 3. Add the stage between Dev and Prod, and change Prod to `dependsOn: QA`.
 
@@ -291,13 +322,14 @@ The startup command shown is for FastAPI. App Service detects Flask and Django a
 - stage: QA
   dependsOn: Dev
   variables:
-    - template: ../../templates/variables/qa.yml
+    - template: variables/qa.yml
   jobs:
     - template: ../../templates/jobs/deploy/appservice-zip.yml
       parameters:
         jobName: deploy_qa
         environment: orders-qa
         azureSubscription: sc-orders-qa
+        resourceGroup: $(resourceGroup)
         appName: app-orders-api-qa
 ```
 
@@ -338,6 +370,14 @@ Parameters in **bold** are required.
 | `jobName` | `build` | Job name |
 | `artifactName` | `drop` | Artifact name |
 
+### Shared by every build template
+
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| `pool` | `ubuntu-latest` | Agent pool, with demands if needed. The agent must run Linux |
+| `preSteps` | `[]` | Steps to run first, such as signing in to a private feed |
+| `postSteps` | `[]` | Steps to run after packaging and before publishing, such as a scan |
+
 ### `jobs/deploy/appservice-zip.yml` and `jobs/deploy/appservice-python.yml`
 
 | Parameter | Default | Purpose |
@@ -346,7 +386,8 @@ Parameters in **bold** are required.
 | **`environment`** | | Azure DevOps environment that holds the approvals |
 | **`azureSubscription`** | | Service connection name |
 | **`appName`** | | App Service name |
-| **`resourceGroup`** | | Python template only. The zip template reads the `resourceGroup` variable, for slots |
+| **`resourceGroup`** | | Resource group of the app |
+| `appType` | `webAppLinux` | Zip template only. Use `webApp` for a Windows app |
 | `startupCommand` | empty | Python template only. Empty keeps the current setting |
 | `useSlot`, `slotName` | `false`, empty | Deploy to a slot |
 | `resourceAlias` | `ci` | Alias of the pipeline resource |
@@ -354,6 +395,18 @@ Parameters in **bold** are required.
 | `pool` | `ubuntu-latest` | Agent pool, with demands if needed |
 | `dependsOn` | `[]` | Jobs to wait for |
 | `healthPath` | `/healthz` | Path that must answer 200 |
+| `healthUrl` | empty | Full URL to check instead, such as a custom domain. Skips the address lookup |
+
+### `steps/resolve-app-url.yml`
+
+| Parameter | Default | Purpose |
+| --- | --- | --- |
+| **`azureSubscription`** | | Service connection name |
+| **`resourceGroup`** | | Resource group of the app |
+| **`appName`** | | App Service name |
+| `slotName` | empty | Slot to look up |
+
+It sets the variable `appUrl` for later steps in the job. The agent needs the Azure CLI.
 
 ### `steps/verify-health.yml`
 
@@ -367,8 +420,8 @@ Parameters in **bold** are required.
 
 | File | Holds |
 | --- | --- |
-| `common.yml` | Artifact name, health path and tool versions |
-| `dev.yml`, `prod.yml` | Environment name and resource group |
+| `templates/variables/common.yml` | Artifact name, health path and tool versions |
+| `pipelines/orders-api/variables/dev.yml`, `prod.yml` | The app's resource group per environment |
 
 The example passes only `artifactName` from `common.yml`. To set tool versions there too, pass them on, for example `sdkVersion: $(dotnetSdkVersion)`.
 
@@ -378,7 +431,8 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 - **Least privilege.** Use one service connection per environment, limited to its resource group. The Python deploy also needs to change app settings.
 - **Approvals cannot be edited in a pull request,** because they live on the environment.
 - **Protect the connection too.** Add checks to `sc-orders-prod`, so a new pipeline cannot use it to bypass the environment.
-- **Private targets** need a self-hosted agent inside the network, also for the health check.
+- **Private targets** need a self-hosted agent inside the network, also for the health check. Install the Azure CLI on it.
+- **Extension steps run with the job's permissions.** Review `preSteps` and `postSteps` like any other pipeline code.
 
 ## Troubleshooting
 
@@ -388,11 +442,13 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 | Prod deployed without asking | No approval on the environment | Add it under **Approvals and checks** |
 | Prod stage is skipped | The approval timed out | Retry the stage |
 | "No agent found" or the job waits | No online agent has the capability | Set `TargetEnvironment` to `PROD` on an agent in the pool |
-| Health check fails after 12 tries | Slow start, wrong path, or a private app | Check the app log, then `healthPath`, `attempts` and the agent's network |
+| Health check fails after 12 tries | Slow start, wrong path, or a private app | Check the app log, then `healthPath`, `healthUrl` and the agent's network |
 | Python site shows the default page | App Service did not find the app | Set `startupCommand` |
 | "No index.html" in an Angular build | Wrong `distPath` | Use the path printed in the log |
 
 ## Limits and roadmap
+
+**Agents:** the templates use Bash, so build and deploy agents must run Linux. The app itself can run on Windows with `appType: webApp`. .NET Framework is not covered.
 
 **Not included today:** infrastructure provisioning, database migrations, container and Kubernetes deployments, and slot cleanup.
 
@@ -400,7 +456,7 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 
 - Matrix builds that test several runtime versions and publish one artifact
 - FastAPI, Flask and Django templates with sample apps
-- Stage templates, QA and UAT examples, extension points and a tagged `v1.0.0`
+- Stage templates, QA and UAT examples, and a stable `v1.0.0`
 
 ## Moving from the old layout
 
@@ -409,11 +465,13 @@ The example passes only `artifactName` from `common.yml`. To set tool versions t
 | `templates/jobs/build-dotnet.yml` | `templates/jobs/build/dotnet.yml` |
 | `templates/jobs/build-python.yml` | `templates/jobs/build/python.yml` |
 | `templates/jobs/deploy-appservice-zip.yml` | `templates/jobs/deploy/appservice-zip.yml` |
+| `templates/variables/dev.yml`, `prod.yml` | `pipelines/orders-api/variables/` |
 
-The Python build no longer packs dependencies by default. Set `target: functions` to keep the Function App package. The .NET default SDK is now 10.x.
+Both deploy templates now require `resourceGroup`. The Python build no longer packs dependencies by default. Set `target: functions` to keep the Function App package. The .NET default SDK is now 10.x.
 
 ## More
 
+- [Changelog](CHANGELOG.md)
 - [Design notes](docs/design.md)
 - [ADR-0006: Build once, deploy many](docs/adr/0006-build-once-deploy-many-feature-slots.md)
 - [ADR-0010: Split build and deploy templates](docs/adr/0010-split-build-and-deploy-templates.md)

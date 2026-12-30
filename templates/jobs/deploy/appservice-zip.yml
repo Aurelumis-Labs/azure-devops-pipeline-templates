@@ -8,8 +8,16 @@ parameters:
     type: string
   - name: azureSubscription
     type: string
+  - name: resourceGroup
+    type: string
   - name: appName
     type: string
+  - name: appType                # webAppLinux or webApp (Windows)
+    type: string
+    default: webAppLinux
+    values:
+      - webAppLinux
+      - webApp
   - name: useSlot                # true = deploy to a deployment slot instead of production
     type: boolean
     default: false
@@ -32,6 +40,9 @@ parameters:
   - name: healthPath
     type: string
     default: /healthz
+  - name: healthUrl              # full URL to check instead, such as a custom domain
+    type: string
+    default: ''
 
 jobs:
   - deployment: ${{ parameters.jobName }}
@@ -50,17 +61,26 @@ jobs:
               displayName: Deploy package (run from package)
               inputs:
                 azureSubscription: ${{ parameters.azureSubscription }}
-                appType: webAppLinux
+                appType: ${{ parameters.appType }}
                 appName: ${{ parameters.appName }}
                 package: $(Pipeline.Workspace)/${{ parameters.resourceAlias }}/${{ parameters.artifactName }}/*.zip
                 ${{ if eq(parameters.useSlot, true) }}:
                   deployToSlotOrASE: true
                   slotName: $(slotName)
-                  resourceGroupName: $(resourceGroup)
+                  resourceGroupName: ${{ parameters.resourceGroup }}
                 appSettings: -WEBSITE_RUN_FROM_PACKAGE 1
-            - template: ../../steps/verify-health.yml
-              parameters:
-                ${{ if eq(parameters.useSlot, true) }}:
-                  url: https://${{ parameters.appName }}-$(slotName).azurewebsites.net${{ parameters.healthPath }}
-                ${{ else }}:
-                  url: https://${{ parameters.appName }}.azurewebsites.net${{ parameters.healthPath }}
+            - ${{ if eq(parameters.healthUrl, '') }}:
+                - template: ../../steps/resolve-app-url.yml
+                  parameters:
+                    azureSubscription: ${{ parameters.azureSubscription }}
+                    resourceGroup: ${{ parameters.resourceGroup }}
+                    appName: ${{ parameters.appName }}
+                    ${{ if eq(parameters.useSlot, true) }}:
+                      slotName: $(slotName)
+                - template: ../../steps/verify-health.yml
+                  parameters:
+                    url: $(appUrl)${{ parameters.healthPath }}
+            - ${{ else }}:
+                - template: ../../steps/verify-health.yml
+                  parameters:
+                    url: ${{ parameters.healthUrl }}

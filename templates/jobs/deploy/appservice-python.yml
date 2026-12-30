@@ -37,6 +37,9 @@ parameters:
   - name: healthPath
     type: string
     default: /healthz
+  - name: healthUrl              # full URL to check instead, such as a custom domain
+    type: string
+    default: ''
 
 jobs:
   - deployment: ${{ parameters.jobName }}
@@ -107,9 +110,18 @@ jobs:
                 SLOT_NAME: $(slotName)
                 STARTUP_COMMAND: ${{ parameters.startupCommand }}
                 PACKAGE_DIR: $(Pipeline.Workspace)/${{ parameters.resourceAlias }}/${{ parameters.artifactName }}
-            - template: ../../steps/verify-health.yml
-              parameters:
-                ${{ if eq(parameters.useSlot, true) }}:
-                  url: https://${{ parameters.appName }}-$(slotName).azurewebsites.net${{ parameters.healthPath }}
-                ${{ else }}:
-                  url: https://${{ parameters.appName }}.azurewebsites.net${{ parameters.healthPath }}
+            - ${{ if eq(parameters.healthUrl, '') }}:
+                - template: ../../steps/resolve-app-url.yml
+                  parameters:
+                    azureSubscription: ${{ parameters.azureSubscription }}
+                    resourceGroup: ${{ parameters.resourceGroup }}
+                    appName: ${{ parameters.appName }}
+                    ${{ if eq(parameters.useSlot, true) }}:
+                      slotName: $(slotName)
+                - template: ../../steps/verify-health.yml
+                  parameters:
+                    url: $(appUrl)${{ parameters.healthPath }}
+            - ${{ else }}:
+                - template: ../../steps/verify-health.yml
+                  parameters:
+                    url: ${{ parameters.healthUrl }}
