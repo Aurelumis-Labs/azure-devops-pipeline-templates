@@ -1,5 +1,6 @@
 # Deploys a build artifact (from a pipeline resource) to an App Service or a slot.
 # The same artifact is promoted unchanged; only parameters differ per environment.
+# For .NET and static files. Python apps cannot run from a package: use appservice-python.yml.
 parameters:
   - name: jobName
     type: string
@@ -57,7 +58,7 @@ jobs:
                   slotName: $(slotName)
                   resourceGroupName: $(resourceGroup)
                 appSettings: -WEBSITE_RUN_FROM_PACKAGE 1
-            - template: ../steps/verify-health.yml
+            - template: ../../steps/verify-health.yml
               parameters:
                 ${{ if eq(parameters.useSlot, true) }}:
                   url: https://${{ parameters.appName }}-$(slotName).azurewebsites.net${{ parameters.healthPath }}

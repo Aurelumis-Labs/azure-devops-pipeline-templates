@@ -11,7 +11,7 @@ variables:
 stages:
   - stage: Build
     jobs:
-      - template: ../../templates/jobs/build-dotnet.yml
+      - template: ../../templates/jobs/build/dotnet.yml
         parameters:
-          projectPath: src/Contoso.Api/Contoso.Api.csproj
+          projectPath: src/Orders.Api/Orders.Api.csproj
           artifactName: $(artifactName)

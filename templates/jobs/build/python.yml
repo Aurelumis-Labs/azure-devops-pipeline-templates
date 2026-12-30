@@ -1,0 +1,69 @@
+# Tests a Python app once and publishes a versioned zip artifact.
+#   target: appservice  source and requirements.txt only; App Service installs the
+#                       dependencies on deploy (use with jobs/deploy/appservice-python.yml)
+#   target: functions   dependencies are packed in .python_packages for a Function App
+parameters:
+  - name: jobName
+    type: string
+    default: build
+  - name: workingDirectory
+    type: string
+  - name: pythonVersion
+    type: string
+    default: '3.11'
+  - name: target
+    type: string
+    default: appservice
+    values:
+      - appservice
+      - functions
+  - name: artifactName
+    type: string
+    default: drop
+
+jobs:
+  - job: ${{ parameters.jobName }}
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: ${{ parameters.pythonVersion }}
+      - bash: |
+          set -euo pipefail
+          if [ ! -f requirements.txt ]; then
+            echo "##vso[task.logissue type=error]requirements.txt not found in $(pwd)"
+            exit 1
+          fi
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pytest
+        workingDirectory: ${{ parameters.workingDirectory }}
+        displayName: Install dependencies
+      - bash: python -m pytest -q || test $? -eq 5
+        workingDirectory: ${{ parameters.workingDirectory }}
+        displayName: Run tests (pass if none collected)
+      - bash: |
+          set -euo pipefail
+          mkdir -p "$STAGE"
+          tar -cf - --exclude=.git --exclude=.venv --exclude=venv --exclude=.env \
+            --exclude=__pycache__ --exclude=.pytest_cache . | tar -xf - -C "$STAGE"
+        workingDirectory: ${{ parameters.workingDirectory }}
+        displayName: Collect app files
+        env:
+          STAGE: $(Agent.TempDirectory)/${{ parameters.jobName }}
+      - ${{ if eq(parameters.target, 'functions') }}:
+          - bash: python -m pip install -r requirements.txt --target "$STAGE/.python_packages/lib/site-packages"
+            workingDirectory: ${{ parameters.workingDirectory }}
+            displayName: Pack dependencies for Functions
+            env:
+              STAGE: $(Agent.TempDirectory)/${{ parameters.jobName }}
+      - task: ArchiveFiles@2
+        inputs:
+          rootFolderOrFile: $(Agent.TempDirectory)/${{ parameters.jobName }}
+          includeRootFolder: false
+          archiveType: zip
+          archiveFile: $(Build.ArtifactStagingDirectory)/publish/app-$(Build.BuildNumber).zip
+        displayName: Package
+      - publish: $(Build.ArtifactStagingDirectory)/publish
+        artifact: ${{ parameters.artifactName }}
+        displayName: Publish artifact

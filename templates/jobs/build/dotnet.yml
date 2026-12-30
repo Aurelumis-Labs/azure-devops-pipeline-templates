@@ -1,4 +1,4 @@
-# Builds a .NET 8 web app once and publishes a versioned zip artifact.
+# Builds a .NET web app once and publishes a versioned zip artifact.
 parameters:
   - name: jobName
     type: string
@@ -10,7 +10,7 @@ parameters:
     default: '**/*Tests.csproj'
   - name: sdkVersion
     type: string
-    default: '8.x'
+    default: '10.x'
   - name: artifactName
     type: string
     default: drop
@@ -34,7 +34,6 @@ jobs:
         inputs:
           command: test
           projects: ${{ parameters.testProjects }}
-          arguments: --no-restore
           testRunTitle: unit-tests
         continueOnError: false
       - task: DotNetCoreCLI@2

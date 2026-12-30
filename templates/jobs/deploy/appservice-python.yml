@@ -1,0 +1,115 @@
+# Deploys a Python artifact to a Linux App Service or a slot, then verifies health.
+# Run-from-package is not supported for Python apps, so App Service installs
+# requirements.txt during the deployment (build automation). Pin your versions there.
+parameters:
+  - name: jobName
+    type: string
+  - name: environment            # Azure DevOps environment (holds approvals and checks)
+    type: string
+  - name: azureSubscription
+    type: string
+  - name: resourceGroup
+    type: string
+  - name: appName
+    type: string
+  - name: startupCommand         # leave empty to keep the app's current setting
+    type: string
+    default: ''
+  - name: useSlot
+    type: boolean
+    default: false
+  - name: slotName               # slot name, or a runtime expression such as $[ dependencies.x.outputs['y.slot'] ]
+    type: string
+    default: ''
+  - name: resourceAlias          # alias of the 'pipelines' resource that produced the artifact
+    type: string
+    default: ci
+  - name: artifactName
+    type: string
+    default: drop
+  - name: pool
+    type: object
+    default:
+      vmImage: ubuntu-latest
+  - name: dependsOn
+    type: object
+    default: []
+  - name: healthPath
+    type: string
+    default: /healthz
+
+jobs:
+  - deployment: ${{ parameters.jobName }}
+    dependsOn: ${{ parameters.dependsOn }}
+    environment: ${{ parameters.environment }}
+    pool: ${{ parameters.pool }}
+    variables:
+      slotName: ${{ parameters.slotName }}
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+            - download: ${{ parameters.resourceAlias }}
+              artifact: ${{ parameters.artifactName }}
+            - task: AzureCLI@2
+              displayName: Deploy package (build automation)
+              inputs:
+                azureSubscription: ${{ parameters.azureSubscription }}
+                scriptType: bash
+                scriptLocation: inlineScript
+                inlineScript: |
+                  set -euo pipefail
+                  app=(--resource-group "$RESOURCE_GROUP" --name "$APP_NAME")
+                  if [ "$USE_SLOT" = "True" ]; then
+                    if [ -z "$SLOT_NAME" ]; then
+                      echo "##vso[task.logissue type=error]useSlot is true but slotName is empty"
+                      exit 1
+                    fi
+                    app+=(--slot "$SLOT_NAME")
+                  fi
+
+                  shopt -s nullglob
+                  packages=("$PACKAGE_DIR"/*.zip)
+                  if [ "${#packages[@]}" -ne 1 ]; then
+                    echo "##vso[task.logissue type=error]Expected one zip in $PACKAGE_DIR, found ${#packages[@]}"
+                    exit 1
+                  fi
+
+                  # Counts the app settings that match a filter; never prints values.
+                  count() {
+                    az webapp config appsettings list "${app[@]}" --query "length([?$1])" -o tsv
+                  }
+                  # Changing a setting restarts the app, so change only what is wrong.
+                  changed=false
+                  if [ "$(count "name=='WEBSITE_RUN_FROM_PACKAGE'")" != 0 ]; then
+                    az webapp config appsettings delete "${app[@]}" --setting-names WEBSITE_RUN_FROM_PACKAGE -o none
+                    changed=true
+                  fi
+                  if [ "$(count "name=='SCM_DO_BUILD_DURING_DEPLOYMENT' && value=='true'")" = 0 ]; then
+                    az webapp config appsettings set "${app[@]}" --settings SCM_DO_BUILD_DURING_DEPLOYMENT=true -o none
+                    changed=true
+                  fi
+                  if [ -n "$STARTUP_COMMAND" ] &&
+                     [ "$(az webapp config show "${app[@]}" --query appCommandLine -o tsv)" != "$STARTUP_COMMAND" ]; then
+                    az webapp config set "${app[@]}" --startup-file "$STARTUP_COMMAND" -o none
+                    changed=true
+                  fi
+                  if [ "$changed" = true ]; then
+                    echo "Settings changed; waiting for the restart"
+                    sleep 30
+                  fi
+
+                  az webapp deploy "${app[@]}" --src-path "${packages[0]}" --type zip -o none
+              env:
+                RESOURCE_GROUP: ${{ parameters.resourceGroup }}
+                APP_NAME: ${{ parameters.appName }}
+                USE_SLOT: ${{ parameters.useSlot }}
+                SLOT_NAME: $(slotName)
+                STARTUP_COMMAND: ${{ parameters.startupCommand }}
+                PACKAGE_DIR: $(Pipeline.Workspace)/${{ parameters.resourceAlias }}/${{ parameters.artifactName }}
+            - template: ../../steps/verify-health.yml
+              parameters:
+                ${{ if eq(parameters.useSlot, true) }}:
+                  url: https://${{ parameters.appName }}-$(slotName).azurewebsites.net${{ parameters.healthPath }}
+                ${{ else }}:
+                  url: https://${{ parameters.appName }}.azurewebsites.net${{ parameters.healthPath }}
