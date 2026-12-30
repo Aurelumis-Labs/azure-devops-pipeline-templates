@@ -5,6 +5,7 @@ resources:
   pipelines:
     - pipeline: ci
       source: orders-api-ci          # name of the CI pipeline in Azure DevOps
+      branch: main                   # default for manual runs; without it, the latest build of any branch
       trigger:
         branches:
           include:
